@@ -45,43 +45,28 @@ addEventListener('pointermove', e => {
   if (!still) tilt.style.transform = `perspective(700px) rotateY(${mouse[0] * 12}deg) rotateX(${mouse[1] * 12}deg)`;
 });
 
-// WebGL: ray-traced glass spheres (GLSL)
+// WebGL: 3D wave of gold data points (GLSL)
 const canvas = $('#gl'), gl = canvas.getContext('webgl');
-const vs = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
-const fs = `precision mediump float;
-uniform vec2 res, mouse; uniform float time, light;
-vec3 backdrop(vec2 uv){
-  vec3 c = mix(vec3(.043,.043,.078), vec3(.953,.941,.988), light);
-  c = mix(c, vec3(.49,.30,.87), .28*exp(-2.5*length(uv-vec2(.5,.2))));
-  vec2 g = abs(fract(uv*9.)-.5);
-  return mix(c, vec3(.6,.45,1.), .10*step(.48,max(g.x,g.y)));
-}
+const vs = `attribute vec2 p; uniform float time, aspect; uniform vec2 mouse; varying float h, depth, shine;
 void main(){
-  vec2 uv = (gl_FragCoord.xy - .5*res) / min(res.x,res.y);
-  vec3 col = backdrop(uv), ro = vec3(0.,0.,3.), rd = normalize(vec3(uv,-1.5));
-  float near = 100.;
-  for(int i=0;i<3;i++){
-    float f = float(i);
-    vec3 c = vec3(sin(time*.2+f*2.1)*.9, cos(time*.27+f*1.7)*.6, -f*.5);
-    c.xy += mouse*(.3+f*.15);
-    float r = .42 - f*.07;
-    vec3 oc = ro-c; float b = dot(oc,rd), h = b*b - dot(oc,oc) + r*r;
-    if(h>0.){
-      float t = -b - sqrt(h);
-      if(t<near){
-        near = t;
-        vec3 n = normalize(ro+rd*t-c);
-        vec3 bend = refract(rd,n,.75);
-        vec3 glass = backdrop(uv + bend.xy*.25 - rd.xy*.25);
-        float fres = pow(1.-max(dot(n,-rd),0.),3.);
-        float spec = pow(max(dot(reflect(rd,n), normalize(vec3(-.5,.7,.6))),0.),40.);
-        col = mix(glass, vec3(.72,.6,1.), fres*.7) + spec*.7;
-      }
-    }
-  }
-  gl_FragColor = vec4(col,1.);
+  float y = sin(p.x*3.+time*.8)*.14 + cos(p.y*4.+time*.6)*.12 + sin((p.x+p.y)*2.-time*.5)*.08;
+  vec3 v = vec3(p.x*3. + mouse.x*.3, y - .75 + mouse.y*.2, p.y*2. - 3.);
+  depth = -v.z;
+  h = y*1.6 + .5;
+  shine = pow(max(0., sin(p.x*2.+p.y-time*.7)), 12.);
+  gl_Position = vec4(v.x*1.5/max(aspect,1.), v.y*1.5*min(aspect,1.), 0., depth);
+  gl_PointSize = (7. + shine*5.)/depth;
 }`;
-let U, clock = 0;
+const fs = `precision mediump float; uniform float light; varying float h, depth, shine;
+void main(){
+  float d = length(gl_PointCoord-.5);
+  if(d>.5) discard;
+  vec3 gold = mix(vec3(.55,.38,.08), vec3(1.,.82,.38), clamp(h,0.,1.));
+  gold = mix(gold, vec3(1.,.97,.82), shine);
+  gold = mix(gold, gold*.7, light);
+  gl_FragColor = vec4(gold, smoothstep(.5,.15,d) * clamp(1.6-depth*.25,0.,.9));
+}`;
+let U, count = 0, clock = 0;
 if (gl) {
   const prog = gl.createProgram();
   [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].forEach(([type, src]) => {
@@ -92,11 +77,16 @@ if (gl) {
   gl.linkProgram(prog);
   if (gl.getProgramParameter(prog, gl.LINK_STATUS)) {
     gl.useProgram(prog);
+    const pts = [];
+    for (let x = 0; x <= 110; x++) for (let z = 0; z <= 70; z++) pts.push(x / 55 - 1, z / 35 - 1);
+    count = pts.length / 2;
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pts), gl.STATIC_DRAW);
     const p = gl.getAttribLocation(prog, 'p');
     gl.enableVertexAttribArray(p);
     gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     U = n => gl.getUniformLocation(prog, n);
   }
 }
@@ -104,11 +94,12 @@ function draw() {
   if (!U) return;
   const w = innerWidth, h = innerHeight;
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
-  gl.uniform2f(U('res'), w, h);
+  gl.uniform1f(U('aspect'), w / h);
   gl.uniform2f(U('mouse'), mouse[0], mouse[1]);
   gl.uniform1f(U('time'), clock);
   gl.uniform1f(U('light'), root.dataset.theme === 'light' ? 1 : 0);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArrays(gl.POINTS, 0, count);
 }
 addEventListener('resize', draw);
 route();
